@@ -1,4 +1,4 @@
-# A1 空气净化器控制器 · ESP32-C3
+# Bambu A1 air purifier controller
 
 **原型测试版：先用 USB 验证旋钮。** 设计目标是为 Bambu Lab A1 打印作业联动四线风扇。此版固件只测试 EC11（可选板载 OLED），不连接打印机、不输出风扇 PWM，也不是已认证的市电产品。
 
