@@ -1,36 +1,29 @@
 # Bambu A1 air purifier controller
 
-**原型测试版：先用 USB 验证旋钮。** 设计目标是为 Bambu Lab A1 打印作业联动四线风扇。此版固件只测试 EC11（可选板载 OLED），不连接打印机、不输出风扇 PWM，也不是已认证的市电产品。
+ESP32-C3 OLED、EC11 和 ARCTIC P14 Pro 的四线风扇控制器。**v0.1.0 是手动 PWM 调速版**，不需要账号或网络。打印状态、进度同步、结束后延时关机和 RGB 均未实现。与 Bambu Lab / ARCTIC 无隶属关系。
 
-## 在另一台电脑上测试
+## 下载与烧录
 
-1. 从本页 **Code → Download ZIP** 下载，先完整解压。用 Arduino IDE 打开 `encoder-test/encoder-test.ino`，不要只下载单个 `.ino`；同目录的 `EncoderLogic.h` 也要保留。
-2. 仅 USB 供电；断开市电、外部 buck 与控制板的连接、风扇电源和信号。使用可传数据的 USB 线。
-3. 安装 Espressif 的 **esp32** 板卡包（已编译版本 4.0.0）。若板卡管理器中找不到，在 IDE 首选项的附加开发板管理器网址加入 `https://espressif.github.io/arduino-esp32/package_esp32_index.json`。选 **ESP32C3 Dev Module**，设 **USB CDC On Boot → Enabled**，选端口并上传。
-4. 打开 **115200** 串口监视器，发送 `?` 查看计数。顺转一格、反转一格、按一次，应分别看到 `CW`、`CCW`、`PRESS`，净计数回到起点。默认 OLED 不亮是正常现象。若无输出，先检查上传后串口号有无变化。
-5. [详细测试手册](encoder-test/README.md)：方向反转、每格计数校正、板载 OLED 地址扫描和四边校准、主机测试命令。
+[下载 v0.1.0 完整包](https://github.com/shawnq-msft/Bambu-A1-air-purifier-controller/releases/tag/v0.1.0)：源代码、中文图纸、可打印 STL、OpenSCAD 和预编译固件。原始编码器诊断仍在 [encoder-test](encoder-test/README.md)。
 
-## 电路与接口
+- **Arduino IDE**：打开 `fan-direct/fan-direct.ino`（保留同目录头文件），选 `ESP32C3 Dev Module`、启用 USB CDC On Boot，用数据线烧录。**PlatformIO**：在 `fan-direct` 下 `pio run -e c3`，或 `pio run -e c3 -t upload`。
+- **预编译**：完整包 `firmware/fan-direct-4mb.bin` 是 ESP32-C3 / 4 MB 合并镜像；esptool v4 示例：`esptool.py --chip esp32c3 --port PORT write_flash 0x0 firmware/fan-direct-4mb.bin`。替换 PORT；会覆盖已有引导、分区表及应用。不要把合并镜像刷到应用分区。
+- **操作**：初始化后停转，旋钮每格 ±5%；OLED `SPD:50` 表示指令占空比 50%，不是打印进度或转速。115200 串口发 `?` 可读状态。按压只记诊断事件。建议依次验证 0%、50%、100%、0% 和再次起转。
 
-**USB 测试电路（裸 EC11，无外接 VCC）：**
+## 接线与图纸
 
-```text
-电脑 USB ────────── ESP32-C3 OLED 板 USB-C
-旋转 A ── J2-1 ─── GPIO4  INPUT_PULLUP
-公共 C ── J2-2 ─── GND
-旋转 B ── J2-3 ─── GPIO7  INPUT_PULLUP
-按键 D ── J2-4 ─── GPIO3  INPUT_PULLUP
-按键 E ── J2-5 ─── GND
-```
+[直连原理图与镜像焊接图（两页 PDF）](docs/direct/A1-P14-direct.pdf) · [逐孔 CSV](docs/direct/wires.csv) · [EC11 插头方向](docs/J2-5P-horizontal.png)。18×10 孔图是参考载板，不是实物尺寸或安全认证。
 
-![EC11 五针卧式插座：板侧与插头插合面镜像](docs/J2-5P-horizontal.png)
+![直连原理图](docs/direct/02-schematic.png)
 
-**[整机低压原理图、元件布局和单面万能板走线图（PDF）](docs/A1-NPN-18x10.pdf)** 是 18×10 孔、2N3904 反相驱动的参考设计，不是对手焊实物的连通性证明。照片版摆位与早期参考图可不同；以实物复核，勿对着参考图直接开壳孔。
+- 风扇 Pin 1 公共地、2 接 12V、3 测速悬空、4 接 GPIO0。GPIO0 以 25 kHz 开漏、不反相输出；0% 持续拉低、100% 释放。EC11 A/B/按键接 GPIO4/7/3；板载 OLED SDA/SCL 为 GPIO5/6。
+- **只对已验证的直连组合使用此接法。** 原型作者报告本只 P14 Pro 开路复测约 2.6 V，并确认直连测试通过；这不是对所有风扇的保证。[ARCTIC 手册](https://support.arctic.de/p14-pro)允许 PWM 开路电压最高 5.25 V。其他样机需核对电平、上掉电瞬态及 C3 断电时反灌；未知时用缓冲驱动。旧 [2N3904 反相参考图](docs/A1-NPN-18x10.pdf) **不匹配本固件极性**。
+- 使用隔离的 12 V 低压供电，市电不进万能板。由 buck 外供 V3 前确认该开发板支持、测准电压，USB 和外供互斥。先做断电试配；壳体和护线件不代表获得绝缘、阻燃、抗拉或温升认证。
 
-- 四线风扇：1 地，2 +12V，3 测速留空，4 接驱动管集电极。本样机曾测得风扇 PWM 线开路 9.6V；不要直连 ESP32，也不要用 1G07 替代图中驱动。编码器测试完全不需要风扇。
-- 市电端不进低压万能板。黑色电源可露出绝缘壳体，带电端子不可外露；绝缘、固定和线缆应力释放未经确认时不要带市电使用。
-- 测试逻辑已做主机回归，四种固件模式已为 C3 编译；尚未确认实物编码器方向、OLED 点亮或整机安全。打印联动和风扇控制不在本次固件范围。
+## 外壳与开源文件
 
-## 开源许可证
+[可打印 STL](mechanical/print)：前壳 R11.10、后壳 R11.8、TPU 护线套 R11.12。对应可编辑源码在 [mechanical](mechanical)。护线套 STL 自带平放姿态，保留姿态、开缝朝上，参考 [打印说明](mechanical/README.md)。打印件先试配，不附设备 G-code。
 
-本仓库的原创代码和文档采用 [MIT License](LICENSE)。
+## 验证与许可
+
+已编译 ESP32-C3 目标；占空比边界及编码器主机回归通过。图纸生成器检查孔号、PWM 通路与 TACH 悬空。这些不是整机电气认证或对新版固件实物波形的测量。本项目原创代码、图纸和模型沿用 [MIT](LICENSE)；第三方工具和固件组件按各自许可。
