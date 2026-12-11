@@ -1,6 +1,16 @@
 #include <Arduino.h>
 #include "EncoderLogic.h"
 #include "FanDuty.h"
+#include "Follow.h"
+#include "Gesture.h"
+#include "PrinterNet.h"
+#include <Preferences.h>
+Follow follow;
+Gesture gesture;
+Preferences fanPrefs;
+uint32_t lastSpeedEdit=0,lastReportAt=0;
+bool speedDirty=false,detailPage=false,haveReport=false;
+bool recentReport(){return haveReport && netOnline() && uint32_t(millis()-lastReportAt)<90000;}
 #include <driver/ledc.h>
 #include <driver/gpio.h>
 #if !CONFIG_IDF_TARGET_ESP32C3
@@ -131,7 +141,7 @@ void setPixel(int x, int y) {
 }
 
 void putText(int x, int y, const char *text) {
-  static constexpr char keys[] = "0123456789-:ABCDELNOPRSTVWXY";
+  static constexpr char keys[] = "0123456789-:ABCDELNOPRSTVWXYFIMUK%";
   static constexpr uint8_t glyphs[][5] = {
     {0x3E,0x51,0x49,0x45,0x3E}, {0,0x42,0x7F,0x40,0},
     {0x42,0x61,0x51,0x49,0x46}, {0x21,0x41,0x45,0x4B,0x31},
@@ -146,7 +156,9 @@ void putText(int x, int y, const char *text) {
     {0x7F,0x09,0x09,0x09,0x06}, {0x7F,0x09,0x19,0x29,0x46},
     {0x46,0x49,0x49,0x49,0x31}, {0x01,0x01,0x7F,0x01,0x01},
     {0x0F,0x30,0x40,0x30,0x0F}, {0x3F,0x40,0x38,0x40,0x3F},
-    {0x63,0x14,0x08,0x14,0x63}, {0x07,0x08,0x70,0x08,0x07}
+    {0x63,0x14,0x08,0x14,0x63}, {0x07,0x08,0x70,0x08,0x07},
+    {0x7f,9,9,9,1},{0,0x41,0x7f,0x41,0},{0x7f,2,4,2,0x7f},
+    {0x3f,0x40,0x40,0x40,0x3f},{0x7f,8,0x14,0x22,0x41},{0x63,0x13,8,0x64,0x63}
   };
   static_assert(sizeof(keys) - 1 == sizeof(glyphs) / sizeof(glyphs[0]), "Font map");
   for (; *text; ++text, x += 6) {
@@ -169,11 +181,16 @@ void renderFrame() {
   putText(57, 30, "BR");
 #else
   char buf[32];
-  putText(4, 4, lastEvent);
-  int n = snprintf(buf, sizeof(buf), "SPD:%d", fanPercent);
-  putText(4, 16, n > 11 ? "OVR" : buf);
-  n = snprintf(buf, sizeof(buf), "P:%llu", presses);
-  putText(4, 28, n > 11 ? "P:OVR" : buf);
+  const bool cfg=netConfigured(), fresh=recentReport();
+  const char *state=follow.post?"POST":cfg&&!fresh?"NO DATA":follow.paused?"PAUSE":follow.active?"PRINT":cfg?"READY":"LOCAL";
+  putText(4,4,state);
+  if(detailPage) snprintf(buf,sizeof(buf),"SET:%d%%",follow.speed);
+  else if(follow.post){unsigned sec=follow.remaining(millis());snprintf(buf,sizeof(buf),"%02u:%02u",sec/60,sec%60);}
+  else if(follow.active && fresh && follow.progress>=0)snprintf(buf,sizeof(buf),"%d%%",follow.progress);
+  else snprintf(buf,sizeof(buf),"PWM:%d%%",fanPercent);
+  putText(4,16,buf);
+  snprintf(buf,sizeof(buf),"%s:%d%%",(follow.manual>=0||!cfg)?"MAN":"AUTO",fanPercent);
+  putText(4,28,buf);
 #endif
 }
 
@@ -230,34 +247,38 @@ void setup() {
   if (startI2c()) oledStatus = "SCAN_ONLY";
 #endif
   quadrature.begin(readAB());
-  button.begin(digitalRead(kPinSwitch) == LOW, millis());
+  fanPrefs.begin("fan-ui",false);
+  follow.speed=constrain((int)fanPrefs.getUChar("speed",60),5,100);
+  netBegin();
   printState("READY");
 }
 
 void loop() {
   const int8_t direction = quadrature.update(readAB());
-  const bool pressed = button.update(digitalRead(kPinSwitch) == LOW, millis());
+  netPoll();
+  uint32_t now=millis(); char state[32]; int progress;
+  for(int n=0;n<16 && netRead(state,sizeof(state),progress);++n){follow.report(state,progress,now);haveReport=true;lastReportAt=now;}
+  follow.tick(now);
+  const int pressEvent=gesture.update(digitalRead(kPinSwitch)==LOW,now);
   const char *event = nullptr;
   if (direction) {
-    setFan(fanStep(fanPercent, direction));
+    follow.turn(direction,netConfigured());speedDirty=true;lastSpeedEdit=now;
     net += direction;
     if (direction > 0) { ++cw; event = "CW"; }
     else { ++ccw; event = "CCW"; }
     printState(event);
   }
-  if (pressed) {
+  if (pressEvent) {
+    if(pressEvent==2)follow.toggle();else detailPage=!detailPage;
     ++presses;
     event = "PRESS";
     printState(event);
   }
-  if (Serial.available() && Serial.read() == '?') {
-    printState("STATUS");
-#if ENCODER_OLED_MODE != 0
-    printI2c();
-#endif
-  }
+  if(follow.duty()!=fanPercent)setFan(follow.duty());
+  if(speedDirty && uint32_t(now-lastSpeedEdit)>=2000){fanPrefs.putUChar("speed",follow.speed);speedDirty=false;}
 #if ENCODER_OLED_MODE == 1 || ENCODER_OLED_MODE == 2
-  if (event) { lastEvent = event; oledDirty = true; }
+  static uint32_t refreshed=0;
+  if(event||uint32_t(now-refreshed)>=500){oledDirty=true;refreshed=now;}
   serviceOled();  // Only one bounded page chunk between encoder samples.
 #endif
   delay(1);

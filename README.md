@@ -1,6 +1,6 @@
 # Bambu A1 air purifier controller
 
-ESP32-C3 OLED、EC11 和 ARCTIC P14 Pro 的四线风扇控制器。**v0.1.0 是手动 PWM 调速版**，不需要账号或网络。打印状态、进度同步、结束后延时关机和 RGB 均未实现。与 Bambu Lab / ARCTIC 无隶属关系。
+ESP32-C3 OLED、EC11 和 ARCTIC P14 Pro 的四线风扇控制器。**v0.2.0 支持拓竹局域网打印联动，也可离线手动使用。** 默认不需要云账号，不控制打印机本身。以 A1 / A1 mini、P1、X1 系列的本地 MQTT 状态协议为兼容目标，并非每个机型和固件均已实测。不含 RGB；与 Bambu Lab / ARCTIC 无隶属关系。
 
 ![控制器外壳 CAD 渲染：左为三件合装，右为分解图](docs/cover/enclosure.png)
 
@@ -25,11 +25,19 @@ ESP32-C3 OLED、EC11 和 ARCTIC P14 Pro 的四线风扇控制器。**v0.1.0 是�
 
 ## 下载与烧录
 
-[下载 v0.1.0 完整包](https://github.com/shawnq-msft/Bambu-A1-air-purifier-controller/releases/tag/v0.1.0)：源代码、中文图纸、可打印 STL、OpenSCAD 和预编译固件。原始编码器诊断仍在 [encoder-test](encoder-test/README.md)。
+[下载 v0.2.0 完整包](https://github.com/shawnq-msft/Bambu-A1-air-purifier-controller/releases/tag/v0.2.0)：源代码、中文图纸、可打印 STL、OpenSCAD 和预编译固件。原始编码器诊断仍在 [encoder-test](encoder-test/README.md)。
 
-- **Arduino IDE**：打开 `fan-direct/fan-direct.ino`（保留同目录头文件），选 `ESP32C3 Dev Module`、启用 USB CDC On Boot，用数据线烧录。**PlatformIO**：在 `fan-direct` 下 `pio run -e c3`，或 `pio run -e c3 -t upload`。
+- **从源码构建**：推荐 PlatformIO，在 `fan-direct` 下运行 `pio run -e c3`，或 `pio run -e c3 -t upload`；无需改源码填写秘密。
 - **预编译**：完整包 `firmware/fan-direct-4mb.bin` 是 ESP32-C3 / 4 MB 合并镜像；esptool v4 示例：`esptool.py --chip esp32c3 --port PORT write_flash 0x0 firmware/fan-direct-4mb.bin`。替换 PORT；会覆盖已有引导、分区表及应用。不要把合并镜像刷到应用分区。
-- **操作**：初始化后停转，旋钮每格 ±5%；OLED `SPD:50` 表示指令占空比 50%，不是打印进度或转速。115200 串口发 `?` 可读状态。按压只记诊断事件。建议依次验证 0%、50%、100%、0% 和再次起转。
+- **首次配置 / 更换打印机**：[本地配网与打印机连接指南](docs/printer-lan.md)。手动填写 2.4 GHz Wi-Fi、打印机地址、序列号、LAN 访问码和 TLS 信任信息。一次跟随一台，不会自动发现或绑定云账号。不配网也能用旋钮。
+- **使用**：旋钮调风速，短按切状态/设置页，长按 1 秒手动开关。自动模式在准备、打印、暂停期间净化；收到本次任务的结束状态后继续 10 分钟，再关闭。下一次任务接管手动覆盖。OLED 的打印百分比来自打印机，`MAN`/`AUTO` 后的百分比是风扇指令而非 RPM。失去状态报告时不把断线当作完成。
+- **上机验收**：首连核对状态，再依次检查打印、暂停、结束倒计时、倒计时中开始下一单、打印中拔网但风扇不停；未通过前不要将目标机型记作已实测。
+
+## 电路板模块组装图
+
+![电路板正反面 CAD：OLED、USB-C、EC11、风扇座和背面电源](docs/cover/module-stack.png)
+
+左侧是操作面，右侧是同一组件从电源侧看的样子。[侧视堆叠图](docs/cover/module-side.png) 可对照板间高度。这是 M2 机械布局参考：电源以外形包络表示，未画飞线、焊锡或电源内部；接线以本版 PDF 为准。
 
 ## 接线与图纸
 
